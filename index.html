@@ -11,47 +11,218 @@
          outside the space's routes, which fails auth. -->
     <link rel="icon" href="data:," />
     <title>國中複習遊戲網站</title>
-    
-  <link rel="stylesheet" crossorigin href="./assets/index-rsb3k9vn.css">
     <script>
-      // GitHub Pages 公開版：小怪獸原圖與 Podcast 音檔是 .b64 文字檔，
-      // 靠 sw.js（service worker）攔截解碼還原。第一次進來先註冊、
-      // 重新整理一次讓這一頁被它控制，之後圖片與音檔都正常；
-      // 註冊失敗或等太久就直接載入網站，不卡住。
+      // GitHub Pages 公開版素材解碼：小怪獸原圖與 Podcast 音檔以 base64
+      // 文字檔 assets/*.b64 存在 repo，JS 引用的 .webp/.mp3 原檔不存在。
+      // 頁面 JS 直接攔截 img/audio/source/link 的 src/href 設定，fetch
+      // 對應 .b64、解碼成 blob URL 換上，第一次打開就正常。
+      // 不靠 service worker（實測在真實瀏覽器沒生效，已移除）。
+      // 之後重新發佈公開版時，這段 boot script 必須保留在 app JS 之前。
       (function () {
-        function loadApp() {
-          var s = document.createElement("script");
-          s.type = "module";
-          s.crossOrigin = "anonymous";
-          s.src = "./assets/index-ge3q2q23.js";
-          document.head.appendChild(s);
-        }
+        if (window.__gzB64Assets) return;
         var onPages = location.hostname.endsWith(".github.io")
           || location.hostname === "localhost"
           || location.hostname === "127.0.0.1";
-        if (!onPages || !("serviceWorker" in navigator)) { loadApp(); return; }
-        if (navigator.serviceWorker.controller) {
-          navigator.serviceWorker.register("./sw.js").catch(function () {});
-          loadApp();
-          return;
+        if (!onPages) return;
+        window.__gzB64Assets = true;
+
+        // 清掉舊 service worker 方案留下的註冊與快取。
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.getRegistrations()
+            .then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            })
+            .catch(function () {});
         }
-        var done = false;
-        function go() { if (!done) { done = true; loadApp(); } }
-        setTimeout(go, 4000);
-        navigator.serviceWorker.register("./sw.js")
-          .then(function () { return navigator.serviceWorker.ready; })
-          .then(function () {
-            if (!navigator.serviceWorker.controller
-                && !sessionStorage.getItem("gz-sw-reloaded")) {
-              sessionStorage.setItem("gz-sw-reloaded", "1");
-              location.reload();
-            } else {
-              go();
+        if (window.caches) caches.delete("gz-assets-v1").catch(function () {});
+
+        var TYPES = {
+          webp: "image/webp", png: "image/png", jpg: "image/jpeg",
+          jpeg: "image/jpeg", gif: "image/gif", mp3: "audio/mpeg",
+          m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg"
+        };
+        var ASSET_RE = /\/assets\/[^/]+\.(webp|png|jpe?g|gif|mp3|m4a|wav|ogg)$/i;
+        var PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+        var ASSET_TAGS = { IMG: 1, AUDIO: 1, VIDEO: 1, SOURCE: 1, LINK: 1 };
+        var origSetAttribute = Element.prototype.setAttribute;
+        var origRemoveAttribute = Element.prototype.removeAttribute;
+        var origPlay = HTMLMediaElement.prototype.play;
+        var cache = new Map();
+
+        function assetPath(url) {
+          try {
+            var u = new URL(url, location.href);
+            if (u.origin !== location.origin) return null;
+            return ASSET_RE.test(u.pathname) ? u.pathname : null;
+          } catch (e) { return null; }
+        }
+        function decode(text, type) {
+          var bin = atob(text.replace(/\s/g, ""));
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new Blob([bytes], { type: type });
+        }
+        function fetchBlobUrl(path) {
+          var ext = (path.split(".").pop() || "").toLowerCase();
+          var type = TYPES[ext] || "application/octet-stream";
+          var storePromise = window.caches
+            ? caches.open("gz-assets-v2").catch(function () { return null; })
+            : Promise.resolve(null);
+          return storePromise.then(function (store) {
+            var hitPromise = store
+              ? store.match(path).catch(function () { return null; })
+              : Promise.resolve(null);
+            return hitPromise.then(function (hit) {
+              if (hit) return hit.blob().then(function (b) { return URL.createObjectURL(b); });
+              return fetch(path + ".b64").then(function (res) {
+                if (!res.ok) throw new Error("asset " + path + " " + res.status);
+                return res.text();
+              }).then(function (text) {
+                var blob = decode(text, type);
+                if (store) {
+                  store.put(path, new Response(blob, {
+                    headers: { "Content-Type": type }
+                  })).catch(function () {});
+                }
+                return URL.createObjectURL(blob);
+              });
+            });
+          });
+        }
+        function resolve(path) {
+          var p = cache.get(path);
+          if (!p) {
+            p = fetchBlobUrl(path);
+            cache.set(path, p);
+            p.catch(function () {
+              if (cache.get(path) === p) cache.delete(path);
+            });
+          }
+          return p;
+        }
+        function attrName(el) { return el.tagName === "LINK" ? "href" : "src"; }
+        function apply(el, url) {
+          var path = assetPath(url);
+          if (!path) return false;
+          el.__gzPath = path;
+          if (el.tagName === "IMG") origSetAttribute.call(el, "src", PLACEHOLDER);
+          else origRemoveAttribute.call(el, attrName(el));
+          resolve(path).then(function (blobUrl) {
+            if (el.__gzPath === path) origSetAttribute.call(el, attrName(el), blobUrl);
+          }).catch(function () {});
+          return true;
+        }
+        function applySrcset(el, value) {
+          var entries = value.split(",").map(function (s) { return s.trim(); })
+            .filter(Boolean).map(function (s) {
+              var parts = s.split(/\s+/);
+              return { url: parts[0] || "", desc: parts.slice(1).join(" ") };
+            });
+          if (!entries.some(function (e) { return assetPath(e.url); })) return false;
+          origSetAttribute.call(el, "srcset", PLACEHOLDER + " 1x");
+          Promise.all(entries.map(function (e) {
+            var p = assetPath(e.url);
+            return (p ? resolve(p) : Promise.resolve(e.url)).then(function (u) {
+              return e.desc ? u + " " + e.desc : u;
+            });
+          })).then(function (list) {
+            origSetAttribute.call(el, "srcset", list.join(", "));
+          }).catch(function () {});
+          return true;
+        }
+
+        Element.prototype.setAttribute = function (name, value) {
+          var lower = String(name).toLowerCase();
+          if ((lower === "src" || lower === "href")
+              && ASSET_TAGS[this.tagName] && apply(this, value)) return;
+          if (lower === "srcset" && this.tagName === "IMG"
+              && applySrcset(this, value)) return;
+          origSetAttribute.call(this, name, value);
+        };
+
+        function interceptProp(proto, prop) {
+          var desc = Object.getOwnPropertyDescriptor(proto, prop);
+          if (!desc || !desc.get || !desc.set) return;
+          var origGet = desc.get, origSet = desc.set;
+          Object.defineProperty(proto, prop, {
+            configurable: true,
+            enumerable: desc.enumerable,
+            get: function () { return origGet.call(this); },
+            set: function (value) {
+              if (typeof value === "string" && apply(this, value)) return;
+              origSet.call(this, value);
             }
-          })
-          .catch(go);
+          });
+        }
+        interceptProp(HTMLImageElement.prototype, "src");
+        interceptProp(HTMLMediaElement.prototype, "src");
+        interceptProp(HTMLSourceElement.prototype, "src");
+        interceptProp(HTMLLinkElement.prototype, "href");
+
+        // new Audio(url) 的 src 是建構子內部設的、元素也不進 DOM，
+        // 包一層建構子改用 src 屬性設定走上面的攔截。
+        var OrigAudio = window.Audio;
+        window.Audio = function (src) {
+          var a = new OrigAudio();
+          if (src) a.src = src;
+          return a;
+        };
+        window.Audio.prototype = OrigAudio.prototype;
+
+        // Podcast 在解碼完成前被按下播放：等 blob 好了再真的播。
+        HTMLMediaElement.prototype.play = function () {
+          var el = this;
+          var path = el.__gzPath;
+          var current = el.getAttribute("src") || "";
+          if (path && current.indexOf("blob:") !== 0) {
+            return resolve(path).then(function (blobUrl) {
+              if (el.__gzPath === path
+                  && (el.getAttribute("src") || "").indexOf("blob:") !== 0) {
+                origSetAttribute.call(el, "src", blobUrl);
+              }
+              return origPlay.call(el);
+            });
+          }
+          return origPlay.call(el);
+        };
+
+        function scan(root) {
+          root.querySelectorAll("img[src],audio[src],video[src],source[src],link[href]")
+            .forEach(function (el) {
+              var v = el.getAttribute(attrName(el));
+              if (v) apply(el, v);
+            });
+        }
+        var observer = new MutationObserver(function (records) {
+          records.forEach(function (r) {
+            if (r.type === "attributes" && r.target instanceof Element) {
+              var v = r.target.getAttribute(r.attributeName);
+              if (v && r.attributeName === "srcset" && r.target.tagName === "IMG") {
+                applySrcset(r.target, v);
+              } else if (v && ASSET_TAGS[r.target.tagName]) {
+                apply(r.target, v);
+              }
+            }
+            r.addedNodes.forEach(function (n) {
+              if (n instanceof Element) {
+                if (ASSET_TAGS[n.tagName]) {
+                  var v = n.getAttribute(attrName(n));
+                  if (v) apply(n, v);
+                }
+                scan(n);
+              }
+            });
+          });
+        });
+        observer.observe(document.documentElement, {
+          subtree: true, childList: true, attributes: true,
+          attributeFilter: ["src", "href", "srcset"]
+        });
+        scan(document);
       })();
     </script>
+    <link rel="stylesheet" crossorigin href="./assets/index-rsb3k9vn.css">
+    <script type="module" crossorigin src="./assets/index-ge3q2q23.js"></script>
   </head>
   <body>
     <div

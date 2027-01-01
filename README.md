@@ -9,5 +9,6 @@ Niun的族語教學多媒體應用
 
 公開網址：https://chiasan3-niun.github.io/junior-high-review-games/
 
-音檔與圖片以 base64 文字檔（`assets/*.b64`）存放，GitHub Actions 發佈時
-還原成原檔再部署到 GitHub Pages（見 `.github/workflows/pages.yml`）。
+音檔與圖片以 base64 文字檔（`assets/*.b64`）存放，頁面 JS（index.html
+開頭 boot script）直接 fetch .b64 解碼成 blob URL 顯示原圖、播放 Podcast，
+不需要 GitHub Actions，也不用 service worker。
