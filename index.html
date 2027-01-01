@@ -12,7 +12,47 @@
     <link rel="icon" href="data:," />
     <title>國中複習遊戲網站</title>
     
-  <link rel="stylesheet" crossorigin href="./assets/index-rsb3k9vn.css"><script type="module" crossorigin src="./assets/index-ge3q2q23.js"></script></head>
+  <link rel="stylesheet" crossorigin href="./assets/index-rsb3k9vn.css">
+    <script>
+      // GitHub Pages 公開版：小怪獸原圖與 Podcast 音檔是 .b64 文字檔，
+      // 靠 sw.js（service worker）攔截解碼還原。第一次進來先註冊、
+      // 重新整理一次讓這一頁被它控制，之後圖片與音檔都正常；
+      // 註冊失敗或等太久就直接載入網站，不卡住。
+      (function () {
+        function loadApp() {
+          var s = document.createElement("script");
+          s.type = "module";
+          s.crossOrigin = "anonymous";
+          s.src = "./assets/index-ge3q2q23.js";
+          document.head.appendChild(s);
+        }
+        var onPages = location.hostname.endsWith(".github.io")
+          || location.hostname === "localhost"
+          || location.hostname === "127.0.0.1";
+        if (!onPages || !("serviceWorker" in navigator)) { loadApp(); return; }
+        if (navigator.serviceWorker.controller) {
+          navigator.serviceWorker.register("./sw.js").catch(function () {});
+          loadApp();
+          return;
+        }
+        var done = false;
+        function go() { if (!done) { done = true; loadApp(); } }
+        setTimeout(go, 4000);
+        navigator.serviceWorker.register("./sw.js")
+          .then(function () { return navigator.serviceWorker.ready; })
+          .then(function () {
+            if (!navigator.serviceWorker.controller
+                && !sessionStorage.getItem("gz-sw-reloaded")) {
+              sessionStorage.setItem("gz-sw-reloaded", "1");
+              location.reload();
+            } else {
+              go();
+            }
+          })
+          .catch(go);
+      })();
+    </script>
+  </head>
   <body>
     <div
       data-generated-space-root=""
