@@ -74,10 +74,19 @@
               : Promise.resolve(null);
             return hitPromise.then(function (hit) {
               if (hit) return hit.blob().then(function (b) { return URL.createObjectURL(b); });
-              return fetch(path + ".b64").then(function (res) {
-                if (!res.ok) throw new Error("asset " + path + " " + res.status);
-                return res.text();
-              }).then(function (text) {
+              // 網路不穩時自動重試，不要讓一張圖／一集 Podcast 就此破掉
+              function fetchText(attempt) {
+                return fetch(path + ".b64").then(function (res) {
+                  if (!res.ok) throw new Error("asset " + path + " " + res.status);
+                  return res.text();
+                }).catch(function (e) {
+                  if (attempt >= 3) throw e;
+                  return new Promise(function (r) {
+                    setTimeout(r, 600 * attempt);
+                  }).then(function () { return fetchText(attempt + 1); });
+                });
+              }
+              return fetchText(1).then(function (text) {
                 var blob = decode(text, type);
                 if (store) {
                   store.put(path, new Response(blob, {
